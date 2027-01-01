@@ -21,6 +21,31 @@ const SIZES: Record<string, string> = {
   G: "Gargantuan",
 };
 
+const ALIGNABLE_TAGS = new Set([
+  "condition",
+  "action",
+  "spell",
+  "item",
+  "feat",
+  "creature",
+  "race",
+  "background",
+  "status",
+  "disease",
+]);
+
+let activeZhTermMap: Map<string, string> | null = null;
+let activeTextConverter: ((s: string) => string) | null = null;
+
+/** Configure optional 2014-term alignment and Simplified→Traditional conversion during sync. */
+export function setFormatContext(ctx: {
+  zhTermMap?: Map<string, string> | null;
+  convertText?: ((s: string) => string) | null;
+}): void {
+  activeZhTermMap = ctx.zhTermMap ?? null;
+  activeTextConverter = ctx.convertText ?? null;
+}
+
 /** Strip 5etools inline tags like {@dice 8d6}, {@spell fireball|phb}, {@hit 5}, {@dc 15}. */
 export function stripTags(text: string): string {
   if (!text) return "";
@@ -32,6 +57,10 @@ export function stripTags(text: string): string {
       const parts = p.split("|");
       const first = parts[0] ?? "";
       const display = parts[2] || first;
+      if (activeZhTermMap && ALIGNABLE_TAGS.has(tag)) {
+        const aligned = activeZhTermMap.get(first.toLowerCase());
+        if (aligned) return aligned;
+      }
       switch (tag) {
         case "hit":
           return `${first.startsWith("-") ? "" : "+"}${first}`;
@@ -95,7 +124,8 @@ export function stripTags(text: string): string {
     if (next === out) break;
     out = next;
   }
-  return out.replace(/\s+\n/g, "\n").trim();
+  const cleaned = out.replace(/\s+\n/g, "\n").trim();
+  return activeTextConverter ? activeTextConverter(cleaned) : cleaned;
 }
 
 /** Recursively render 5etools `entries` arrays/objects into clean Markdown. */

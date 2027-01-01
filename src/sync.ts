@@ -1,4 +1,5 @@
 import { existsSync, renameSync, rmSync } from "node:fs";
+import * as OpenCC from "opencc-js";
 import type { AppConfig } from "./config.js";
 import { DndDb } from "./db.js";
 import {
@@ -10,9 +11,12 @@ import {
   renderMonster,
   renderSpell,
   schoolName,
+  setFormatContext,
   stripTags,
 } from "./format.js";
 import type { DndEntry, Edition, Lang } from "./types.js";
+
+const HAS_CJK_RE = /[\u4e00-\u9fff]/;
 
 const SOURCES_2024 = new Set([
   "XPHB",
@@ -64,7 +68,8 @@ function makeNamePair(
   obj: Record<string, unknown>,
   lang: Lang,
   zhMap: Map<string, string>,
-): { name: string; nameEn: string; nameZh: string | null } {
+  alignTo2014 = false,
+): { name: string; nameEn: string; nameZh: string | null; altZh?: string } {
   const rawName = stripTags(String(obj["name"] ?? "")).trim();
   const engName =
     typeof obj["ENG_name"] === "string" && obj["ENG_name"].trim()
@@ -73,13 +78,33 @@ function makeNamePair(
 
   if (lang === "zh") {
     const nameEn = engName ?? rawName;
-    if (engName && rawName !== engName) {
-      zhMap.set(engName.toLowerCase(), rawName);
+    const key = nameEn.toLowerCase();
+
+    if (alignTo2014) {
+      // Always follow 2014 pingstudio translation when available
+      const canonical2014 = zhMap.get(key);
+      if (canonical2014 && HAS_CJK_RE.test(canonical2014)) {
+        const altZh = rawName !== canonical2014 && HAS_CJK_RE.test(rawName) ? rawName : undefined;
+        return { name: canonical2014, nameEn, nameZh: canonical2014, altZh };
+      }
+      // 2024-only (or untranslated in 2014): use converted kiwee name and register it for EN linking
+      if (engName && HAS_CJK_RE.test(rawName)) {
+        zhMap.set(key, rawName);
+      }
+      return {
+        name: rawName,
+        nameEn,
+        nameZh: HAS_CJK_RE.test(rawName) ? rawName : null,
+      };
+    }
+
+    if (engName && rawName !== engName && HAS_CJK_RE.test(rawName)) {
+      zhMap.set(key, rawName);
     }
     return {
       name: rawName,
       nameEn,
-      nameZh: rawName !== nameEn ? rawName : zhMap.get(nameEn.toLowerCase()) ?? null,
+      nameZh: HAS_CJK_RE.test(rawName) ? rawName : zhMap.get(key) ?? null,
     };
   }
   const nameEn = rawName;
@@ -87,13 +112,23 @@ function makeNamePair(
   return { name: nameEn, nameEn, nameZh };
 }
 
-async function loadSourceDataset(
-  baseUrl: string,
-  lang: Lang,
-  zhMap: Map<string, string>,
-  log: (msg: string) => void,
-): Promise<DndEntry[]> {
+interface LoadDatasetOptions {
+  baseUrl: string;
+  lang: Lang;
+  zhMap: Map<string, string>;
+  log: (msg: string) => void;
+  editionFilter?: Edition;
+  alignTo2014?: boolean;
+  label?: string;
+}
+
+async function loadSourceDataset(opts: LoadDatasetOptions): Promise<DndEntry[]> {
+  const { baseUrl, lang, zhMap, log, editionFilter, alignTo2014 = false } = opts;
+  const tag = opts.label ?? lang;
   const out: DndEntry[] = [];
+  const keepEdition = (ed: Edition) => !editionFilter || ed === editionFilter;
+  const withAlt = (summary: string, altZh?: string) =>
+    altZh ? `${summary} (2024譯名: ${altZh})` : summary;
 
   // 1. Spells
   const [spellIdx, spellSources] = await Promise.all([
@@ -112,7 +147,9 @@ async function loadSourceDataset(
     >(`${baseUrl}/spells/sources.json`),
   ]);
   if (spellIdx) {
-    const files = Object.entries(spellIdx).filter(([src]) => !src.startsWith("UA"));
+    const files = Object.entries(spellIdx).filter(
+      ([src]) => !src.startsWith("UA") && (editionFilter !== "2024" || SOURCES_2024.has(src)),
+    );
     const batches = await mapConcurrent(files, 8, async ([, file]) => {
       const data = await fetchJson<{ spell?: Array<Record<string, unknown>> }>(
         `${baseUrl}/spells/${file}`,
@@ -123,7 +160,8 @@ async function loadSourceDataset(
       for (const s of list) {
         const source = String(s["source"] ?? "");
         const edition = detectEdition(s, source);
-        const { name, nameEn, nameZh } = makeNamePair(s, lang, zhMap);
+        if (!keepEdition(edition)) continue;
+        const { name, nameEn, nameZh, altZh } = makeNamePair(s, lang, zhMap, alignTo2014);
         const { summary, body } = renderSpell(s);
         let classList =
           (s["classes"] as { fromClassList?: Array<{ name?: string }> } | undefined)
@@ -160,18 +198,20 @@ async function loadSourceDataset(
           monster_type: null,
           rarity: null,
           classes: fromClasses,
-          summary,
+          summary: withAlt(summary, altZh),
           body: fullBody,
         });
       }
     }
-    log(`[sync:${lang}] spells: ${out.filter((e) => e.category === "spell").length}`);
+    log(`[sync:${tag}] spells: ${out.filter((e) => e.category === "spell").length}`);
   }
 
   // 2. Bestiary (Monsters)
   const bestiaryIdx = await fetchJson<Record<string, string>>(`${baseUrl}/bestiary/index.json`);
   if (bestiaryIdx) {
-    const files = Object.entries(bestiaryIdx).filter(([src]) => !src.startsWith("UA"));
+    const files = Object.entries(bestiaryIdx).filter(
+      ([src]) => !src.startsWith("UA") && (editionFilter !== "2024" || SOURCES_2024.has(src)),
+    );
     const batches = await mapConcurrent(files, 8, async ([, file]) => {
       const data = await fetchJson<{ monster?: Array<Record<string, unknown>> }>(
         `${baseUrl}/bestiary/${file}`,
@@ -183,7 +223,8 @@ async function loadSourceDataset(
         if (m["_copy"]) continue; // skip unexpanded template copies
         const source = String(m["source"] ?? "");
         const edition = detectEdition(m, source);
-        const { name, nameEn, nameZh } = makeNamePair(m, lang, zhMap);
+        if (!keepEdition(edition)) continue;
+        const { name, nameEn, nameZh, altZh } = makeNamePair(m, lang, zhMap, alignTo2014);
         const { cr, crNum } = parseCr(m["cr"]);
         const { summary, body } = renderMonster(m);
         out.push({
@@ -201,12 +242,12 @@ async function loadSourceDataset(
           monster_type: extractMonsterType(m["type"]),
           rarity: null,
           classes: null,
-          summary,
+          summary: withAlt(summary, altZh),
           body,
         });
       }
     }
-    log(`[sync:${lang}] monsters: ${out.filter((e) => e.category === "monster").length}`);
+    log(`[sync:${tag}] monsters: ${out.filter((e) => e.category === "monster").length}`);
   }
 
   // 3. Classes & Subclasses (supports both modern top-level `subclass[]` and legacy `class[].subclasses[]`)
@@ -232,9 +273,10 @@ async function loadSourceDataset(
         const source = String(c["source"] ?? "");
         if (source.startsWith("UA")) continue;
         const edition = detectEdition(c, source);
-        const { name, nameEn, nameZh } = makeNamePair(c, lang, zhMap);
+        if (!keepEdition(edition)) continue;
+        const { name, nameEn, nameZh, altZh } = makeNamePair(c, lang, zhMap, alignTo2014);
         const hd = (c["hd"] as { faces?: number } | undefined)?.faces;
-        const summary = `Class | Hit Die: d${hd ?? "?"} | Source: ${source}`;
+        const summary = withAlt(`Class | Hit Die: d${hd ?? "?"} | Source: ${source}`, altZh);
 
         // Collect legacy nested subclasses (used by fvtt-cn / pingstudio)
         if (Array.isArray(c["subclasses"])) {
@@ -285,7 +327,8 @@ async function loadSourceDataset(
         const source = String(sc["source"] ?? "");
         if (source.startsWith("UA")) continue;
         const edition = detectEdition(sc, source);
-        const { name, nameEn, nameZh } = makeNamePair(sc, lang, zhMap);
+        if (!keepEdition(edition)) continue;
+        const { name, nameEn, nameZh, altZh } = makeNamePair(sc, lang, zhMap, alignTo2014);
         const className = String(sc["className"] ?? "");
         const dedupeKey = `${className.toLowerCase()}|${nameEn.toLowerCase()}|${source}`;
         if (seenSub.has(dedupeKey)) continue;
@@ -313,7 +356,7 @@ async function loadSourceDataset(
           })
           .sort((a, b) => Number(a["level"] ?? 0) - Number(b["level"] ?? 0));
 
-        const summary = `${className} Subclass | Source: ${source}`;
+        const summary = withAlt(`${className} Subclass | Source: ${source}`, altZh);
         const intro = renderEntries(sc["entries"]);
         const featureBlocks = matchedSf.map((f) => {
           const fn = stripTags(String(f["name"] ?? ""));
@@ -344,7 +387,7 @@ async function loadSourceDataset(
       }
     }
     log(
-      `[sync:${lang}] classes/subclasses: ${out.filter((e) => e.category === "class" || e.category === "subclass").length}`,
+      `[sync:${tag}] classes/subclasses: ${out.filter((e) => e.category === "class" || e.category === "subclass").length}`,
     );
   }
 
@@ -376,7 +419,8 @@ async function loadSourceDataset(
       const source = String(o["source"] ?? "");
       if (source.startsWith("UA")) continue;
       const edition = detectEdition(o, source);
-      const { name, nameEn, nameZh } = makeNamePair(o, lang, zhMap);
+      if (!keepEdition(edition)) continue;
+      const { name, nameEn, nameZh, altZh } = makeNamePair(o, lang, zhMap, alignTo2014);
       const ex = extra?.(o) ?? {};
       const rendered =
         category === "item" ? renderItem(o) : renderGeneric(o, ex.summary);
@@ -395,7 +439,7 @@ async function loadSourceDataset(
         monster_type: null,
         rarity: ex.rarity ?? null,
         classes: null,
-        summary: rendered.summary,
+        summary: withAlt(rendered.summary, altZh),
         body: rendered.body || rendered.summary,
       });
     }
@@ -425,11 +469,11 @@ async function loadSourceDataset(
   );
   pushSimple(actions?.action, "action");
 
-  log(`[sync:${lang}] total entries: ${out.length}`);
+  log(`[sync:${tag}] total entries: ${out.length}`);
   return out;
 }
 
-/** Download 5etools JSON from configured ZH + EN sources and build SQLite FTS5 DB atomically. */
+/** Download 5etools JSON from configured ZH (2014 + 2024 aligned) + EN sources and build SQLite FTS5 DB atomically. */
 export async function syncDatabase(
   config: AppConfig,
   log: (msg: string) => void = (m) => console.error(m),
@@ -438,28 +482,71 @@ export async function syncDatabase(
   if (existsSync(tmpPath)) rmSync(tmpPath, { force: true });
 
   const zhMap = new Map<string, string>();
-  log(`Syncing Traditional Chinese (2014) from ${config.zhSourceUrl} ...`);
-  const zhEntries = await loadSourceDataset(config.zhSourceUrl, "zh", zhMap, log);
+  const cnToTw = OpenCC.Converter({ from: "cn", to: "twp" });
 
+  // 1. 2014 Traditional Chinese (canonical terminology baseline)
+  setFormatContext({});
+  log(`Syncing 2014 Traditional Chinese from ${config.zhSourceUrl} ...`);
+  const zh2014Entries = await loadSourceDataset({
+    baseUrl: config.zhSourceUrl,
+    lang: "zh",
+    zhMap,
+    log,
+    label: "zh-2014",
+  });
+
+  // Snapshot canonical 2014 Traditional Chinese terms for inline tag alignment
+  const canonical2014Terms = new Map(zhMap);
+
+  // 2. 2024 Chinese from kiwee, converted cn→twp and aligned to 2014 Traditional Chinese terms
+  let zh2024Entries: DndEntry[] = [];
+  if (config.zh2024SourceUrl) {
+    setFormatContext({
+      zhTermMap: canonical2014Terms,
+      convertText: cnToTw,
+    });
+    log(`Syncing 2024 Chinese (cn→twp + 2014-aligned) from ${config.zh2024SourceUrl} ...`);
+    zh2024Entries = await loadSourceDataset({
+      baseUrl: config.zh2024SourceUrl,
+      lang: "zh",
+      zhMap,
+      log,
+      editionFilter: "2024",
+      alignTo2014: true,
+      label: "zh-2024",
+    });
+  }
+
+  // 3. 2014 + 2024 English
+  setFormatContext({});
   log(`Syncing English (2014 + 2024) from ${config.enSourceUrl} ...`);
-  const enEntries = await loadSourceDataset(config.enSourceUrl, "en", zhMap, log);
+  const enEntries = await loadSourceDataset({
+    baseUrl: config.enSourceUrl,
+    lang: "en",
+    zhMap,
+    log,
+    label: "en",
+  });
 
+  const zhCount = zh2014Entries.length + zh2024Entries.length;
   const db = new DndDb(tmpPath, false);
   try {
-    db.insertBatch(zhEntries);
+    db.insertBatch(zh2014Entries);
+    db.insertBatch(zh2024Entries);
     db.insertBatch(enEntries);
     db.rebuildFts();
     db.setMeta("synced_at", new Date().toISOString());
     db.setMeta("zh_source_url", config.zhSourceUrl);
+    db.setMeta("zh_2024_source_url", config.zh2024SourceUrl);
     db.setMeta("en_source_url", config.enSourceUrl);
-    db.setMeta("zh_count", String(zhEntries.length));
+    db.setMeta("zh_count", String(zhCount));
     db.setMeta("en_count", String(enEntries.length));
   } finally {
     db.close();
   }
 
   renameSync(tmpPath, config.dbPath);
-  const total = zhEntries.length + enEntries.length;
+  const total = zhCount + enEntries.length;
   log(`Sync complete: ${total} entries written to ${config.dbPath}`);
-  return { total, zhCount: zhEntries.length, enCount: enEntries.length };
+  return { total, zhCount, enCount: enEntries.length };
 }

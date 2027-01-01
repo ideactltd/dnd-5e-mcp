@@ -75,7 +75,8 @@ See [`.env.example`](.env.example):
 | `HOST` | `0.0.0.0` | HTTP bind address |
 | `DATA_DIR` | `./data` | Directory holding `dnd.db` |
 | `SYNC_ON_START` | `true` | Auto-run sync on startup if `dnd.db` is missing |
-| `ZH_SOURCE_URL` | `https://5eclone.pingstudio.tw/data` | 5etools-compatible Traditional Chinese JSON base URL |
+| `ZH_SOURCE_URL` | `https://5eclone.pingstudio.tw/data` | 5etools-compatible 2014 Traditional Chinese JSON base URL |
+| `ZH_2024_SOURCE_URL` | `https://5e.kiwee.top/data` | 5etools-compatible 2024 Chinese JSON base URL (converted to Traditional Chinese via `opencc-js` and aligned to 2014 terms) |
 | `EN_SOURCE_URL` | `https://raw.githubusercontent.com/5etools-mirror-3/5etools-src/main/data` | 5etools-compatible English (2014 + 2024) JSON base URL |
 
 ---
@@ -86,6 +87,7 @@ This project **does not bundle or redistribute** D&D game data. All game referen
 
 - **[5e.tools](https://5e.tools/)** & **[5etools-mirror-3/5etools-src](https://github.com/5etools-mirror-3/5etools-src)** — English 5e (2014 & 2024) structured JSON schema and dataset.
 - **[FVTT-CN / 5etools](https://github.com/fvtt-cn/5etools)** — Chinese 5etools localization project.
-- **[5eclone.pingstudio.tw](https://5eclone.pingstudio.tw/5etools.html)** — Traditional Chinese (繁體中文) 5etools mirror based on FVTT-CN.
+- **[5eclone.pingstudio.tw](https://5eclone.pingstudio.tw/5etools.html)** — Traditional Chinese (繁體中文) 2014 5etools mirror based on FVTT-CN.
+- **[5e.kiwee.top](https://5e.kiwee.top/)** (`tjliqy`) — Chinese 5etools mirror with 2024 (`XPHB`/`XMM`/`XDMG`) translations (converted to Traditional Chinese and aligned to 2014 terminology during sync).
 
 Dungeons & Dragons and related trademarks belong to Wizards of the Coast LLC. This project is an independent, unofficial tool licensed under the [MIT License](LICENSE).

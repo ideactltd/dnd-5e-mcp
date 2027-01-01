@@ -7,6 +7,7 @@ export interface AppConfig {
   dbPath: string;
   syncOnStart: boolean;
   zhSourceUrl: string;
+  zh2024SourceUrl: string;
   enSourceUrl: string;
 }
 
@@ -20,6 +21,9 @@ export function loadConfig(): AppConfig {
     syncOnStart: (process.env["SYNC_ON_START"] ?? "true").toLowerCase() !== "false",
     zhSourceUrl: (
       process.env["ZH_SOURCE_URL"] ?? "https://5eclone.pingstudio.tw/data"
+    ).replace(/\/+$/, ""),
+    zh2024SourceUrl: (
+      process.env["ZH_2024_SOURCE_URL"] ?? "https://5e.kiwee.top/data"
     ).replace(/\/+$/, ""),
     enSourceUrl: (
       process.env["EN_SOURCE_URL"] ??

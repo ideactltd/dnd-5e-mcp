@@ -200,7 +200,8 @@ export function createMcpServer(db: DndDb): McpServer {
       const text = [
         `### Index Metadata`,
         `- **Synced at:** ${meta["synced_at"] ?? "unknown"}`,
-        `- **ZH source:** ${meta["zh_source_url"] ?? "unknown"} (${meta["zh_count"] ?? "?"} entries)`,
+        `- **ZH 2014 source:** ${meta["zh_source_url"] ?? "unknown"}`,
+        `- **ZH 2024 source:** ${meta["zh_2024_source_url"] ?? "none"} (total ZH: ${meta["zh_count"] ?? "?"} entries)`,
         `- **EN source:** ${meta["en_source_url"] ?? "unknown"} (${meta["en_count"] ?? "?"} entries)`,
         "",
         `### Counts by Category`,
