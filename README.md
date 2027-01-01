@@ -14,7 +14,7 @@ A lightweight, bilingual (**Traditional Chinese 繁體中文 + English**) Model 
 | --- | --- |
 | `search_dnd` | Bilingual (繁體中文 / English) search across spells, monsters, classes, subclasses, species, feats, backgrounds, items, conditions, and actions, filterable by `edition` (`2014` \| `2024` \| `both`), `lang`, `source`, `level`, `school`, `class_name` (supports English or Chinese class names like `Wizard` / `法師`), `cr_min`/`cr_max`, `monster_type`, `rarity`. Supports `include_details: true` for full formatted entries/stat blocks and `limit`/`offset` pagination with total count and next-page hints. |
 | `get_entry` | Full formatted Markdown details / stat block for any entry by Traditional Chinese or English name. |
-| `compare_editions` | Side-by-side **2014 (繁中 + EN)** vs **2024 (`XPHB`/`XMM`/`XDMG`)** comparison for any spell, monster, feat, class, species, item, or rule. |
+| `compare_editions` | Side-by-side **2014 (繁中 + EN)** vs **2024 (繁中 + EN, `XPHB`/`XMM`/`XDMG`)** comparison for any spell, monster, feat, class, species, item, or rule. |
 | `list_sources` | Lists indexed sourcebooks, entry counts by category/edition/language, and last sync timestamp. |
 | `roll_dice` | Cryptographic RNG dice roller (`1d20+5`, `4d6kh3`, `2d20kl1`, `8d6+2d4+3`). |
 | `calc_encounter` | Encounter difficulty & XP budget calculator for both **2014 DMG** (with multipliers) and **2024 DMG** (flat XP budgets). |
@@ -62,6 +62,19 @@ dnd-mcp.example.com {
 }
 ```
 Then in **Clio → Settings → Apps → MCP servers → Add server**, paste `https://dnd-mcp.example.com/mcp` and click **Connect** (no auth required).
+
+---
+
+## How Bilingual 2014 + 2024 Alignment Works
+
+During `npm run sync`, the server builds a unified SQLite FTS5 index across three sources:
+
+1. **2014 繁體中文 (`ZH_SOURCE_URL`):** Indexed first as the canonical Traditional Chinese terminology baseline (`ENG_name` → 2014 繁中 name).
+2. **2024 繁體中文 (`ZH_2024_SOURCE_URL`):** Only 2024 entries (`XPHB`, `XMM`, `XDMG`, etc.) are pulled, converted from Simplified to Traditional Chinese (`opencc-js` `cn→twp`), and aligned to 2014 terminology:
+   - If an entry's `ENG_name` exists in 2014, its primary title follows the 2014 繁中 name (e.g. `Acid Splash` → `酸液濺爆`, `Frightened` → `恐懼`), with any differing 2024 alias preserved in the summary for search.
+   - Inline 5etools reference tags (`{@condition}`, `{@action}`, `{@spell}`, `{@item}`, etc.) automatically resolve to the 2014 繁中 term when available.
+   - 2024-only content (e.g. `Abjurer` → `防護師`, `Study` → `研究`) uses the converted 2024 Traditional Chinese text.
+3. **2014 + 2024 English (`EN_SOURCE_URL`):** Indexed with `name_zh` linked from the Chinese map so searching in Traditional Chinese or English matches both editions.
 
 ---
 
