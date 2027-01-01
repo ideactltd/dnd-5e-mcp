@@ -1,0 +1,17 @@
+services:
+  dnd-5e-mcp:
+    build: .
+    container_name: dnd-5e-mcp
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8000"
+    environment:
+      PORT: "8000"
+      HOST: "0.0.0.0"
+      DATA_DIR: "/data"
+      SYNC_ON_START: "true"
+    volumes:
+      - dnd-data:/data
+
+volumes:
+  dnd-data:
