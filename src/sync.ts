@@ -4,6 +4,7 @@ import { DndDb } from "./db.js";
 import {
   extractMonsterType,
   parseCr,
+  renderEntries,
   renderGeneric,
   renderMonster,
   renderSpell,
@@ -207,7 +208,7 @@ async function loadSourceDataset(
     log(`[sync:${lang}] monsters: ${out.filter((e) => e.category === "monster").length}`);
   }
 
-  // 3. Classes & Subclasses
+  // 3. Classes & Subclasses (supports both modern top-level `subclass[]` and legacy `class[].subclasses[]`)
   const classIdx = await fetchJson<Record<string, string>>(`${baseUrl}/class/index.json`);
   if (classIdx) {
     const files = Object.values(classIdx).filter((f) => !f.includes("sidekick"));
@@ -215,10 +216,16 @@ async function loadSourceDataset(
       return await fetchJson<{
         class?: Array<Record<string, unknown>>;
         subclass?: Array<Record<string, unknown>>;
+        classFeature?: Array<Record<string, unknown>>;
+        subclassFeature?: Array<Record<string, unknown>>;
       }>(`${baseUrl}/class/${file}`);
     });
     for (const data of batches) {
       if (!data) continue;
+      const classFeatures = data.classFeature ?? [];
+      const subclassFeatures = data.subclassFeature ?? [];
+      const nestedSubclasses: Array<Record<string, unknown>> = [];
+
       for (const c of data.class ?? []) {
         const source = String(c["source"] ?? "");
         if (source.startsWith("UA")) continue;
@@ -226,10 +233,29 @@ async function loadSourceDataset(
         const { name, nameEn, nameZh } = makeNamePair(c, lang, zhMap);
         const hd = (c["hd"] as { faces?: number } | undefined)?.faces;
         const summary = `Class | Hit Die: d${hd ?? "?"} | Source: ${source}`;
-        const prof = c["startingProficiencies"]
-          ? `**Starting Proficiencies:** ${JSON.stringify(c["startingProficiencies"])}`
-          : "";
-        const body = [summary, prof].filter(Boolean).join("\n\n");
+
+        // Collect legacy nested subclasses (used by fvtt-cn / pingstudio)
+        if (Array.isArray(c["subclasses"])) {
+          for (const sub of c["subclasses"] as Array<Record<string, unknown>>) {
+            nestedSubclasses.push({
+              ...sub,
+              className: sub["className"] ?? nameEn,
+              classSource: sub["classSource"] ?? source,
+            });
+          }
+        }
+
+        // Attach matching class features by level
+        const matchedCf = classFeatures
+          .filter((f) => String(f["classSource"] ?? "") === source)
+          .sort((a, b) => Number(a["level"] ?? 0) - Number(b["level"] ?? 0));
+        const featureBlocks = matchedCf.map((f) => {
+          const fn = stripTags(String(f["name"] ?? ""));
+          const lvl = f["level"] != null ? ` (Level ${f["level"]})` : "";
+          const text = renderEntries(f["entries"]);
+          return `### ${fn}${lvl}\n\n${text}`.trim();
+        });
+        const body = [summary, ...featureBlocks].filter(Boolean).join("\n\n");
         out.push({
           category: "class",
           edition,
@@ -249,14 +275,52 @@ async function loadSourceDataset(
           body,
         });
       }
-      for (const sc of data.subclass ?? []) {
+
+      const allSubclasses = [...(data.subclass ?? []), ...nestedSubclasses];
+      const seenSub = new Set<string>();
+      for (const sc of allSubclasses) {
+        if (sc["_copy"]) continue;
         const source = String(sc["source"] ?? "");
         if (source.startsWith("UA")) continue;
         const edition = detectEdition(sc, source);
         const { name, nameEn, nameZh } = makeNamePair(sc, lang, zhMap);
         const className = String(sc["className"] ?? "");
+        const dedupeKey = `${className.toLowerCase()}|${nameEn.toLowerCase()}|${source}`;
+        if (seenSub.has(dedupeKey)) continue;
+        seenSub.add(dedupeKey);
+
+        // Determine candidate shortNames (handles localized shortName + subclassFeatures pipe keys)
+        const shortCandidates = new Set<string>();
+        if (typeof sc["shortName"] === "string") shortCandidates.add(sc["shortName"].toLowerCase());
+        if (typeof sc["ENG_shortName"] === "string") {
+          shortCandidates.add(sc["ENG_shortName"].toLowerCase());
+        }
+        if (Array.isArray(sc["subclassFeatures"])) {
+          for (const ref of sc["subclassFeatures"]) {
+            const refStr = typeof ref === "string" ? ref : String((ref as Record<string, unknown>)?.["subclassFeature"] ?? "");
+            const parts = refStr.split("|");
+            if (parts[3]) shortCandidates.add(parts[3].toLowerCase());
+          }
+        }
+
+        const matchedSf = subclassFeatures
+          .filter((f) => {
+            const fSrc = String(f["subclassSource"] ?? f["source"] ?? "");
+            const fShort = String(f["subclassShortName"] ?? "").toLowerCase();
+            return fSrc === source && shortCandidates.has(fShort);
+          })
+          .sort((a, b) => Number(a["level"] ?? 0) - Number(b["level"] ?? 0));
+
         const summary = `${className} Subclass | Source: ${source}`;
-        const { body } = renderGeneric(sc, summary);
+        const intro = renderEntries(sc["entries"]);
+        const featureBlocks = matchedSf.map((f) => {
+          const fn = stripTags(String(f["name"] ?? ""));
+          const lvl = f["level"] != null ? ` (Level ${f["level"]})` : "";
+          const text = renderEntries(f["entries"]);
+          return `### ${fn}${lvl}\n\n${text}`.trim();
+        });
+        const body = [summary, intro, ...featureBlocks].filter(Boolean).join("\n\n");
+
         out.push({
           category: "subclass",
           edition,
