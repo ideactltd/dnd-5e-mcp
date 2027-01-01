@@ -86,6 +86,8 @@ export function stripTags(text: string): string {
           return `**${first}**`;
         case "i":
           return `*${first}*`;
+        case "filter":
+          return first;
         default:
           return display;
       }
@@ -350,6 +352,93 @@ export function renderMonster(m: Record<string, unknown>): { summary: string; bo
   section("Legendary Actions", m["legendary"]);
 
   return { summary, body: lines.join("\n").trim() };
+}
+
+const DMG_TYPES: Record<string, string> = {
+  A: "acid",
+  B: "bludgeoning",
+  C: "cold",
+  F: "fire",
+  O: "force",
+  L: "lightning",
+  N: "necrotic",
+  P: "piercing",
+  I: "poison",
+  Y: "psychic",
+  R: "radiant",
+  S: "slashing",
+  T: "thunder",
+};
+
+const ITEM_PROPS: Record<string, string> = {
+  A: "Ammunition",
+  AF: "Ammunition (Futuristic)",
+  BF: "Burst Fire",
+  F: "Finesse",
+  H: "Heavy",
+  L: "Light",
+  LD: "Loading",
+  R: "Reach",
+  RLD: "Reload",
+  S: "Special",
+  T: "Thrown",
+  "2H": "Two-Handed",
+  V: "Versatile",
+};
+
+function formatCostCp(cp: unknown): string | null {
+  if (typeof cp !== "number" || cp <= 0) return null;
+  if (cp >= 100 && cp % 100 === 0) return `${cp / 100} gp`;
+  if (cp >= 10 && cp % 10 === 0) return `${cp / 10} sp`;
+  return `${cp} cp`;
+}
+
+export function renderItem(o: Record<string, unknown>): { summary: string; body: string } {
+  const meta: string[] = [];
+  if (typeof o["rarity"] === "string" && o["rarity"] !== "none") {
+    meta.push(`Rarity: ${o["rarity"]}`);
+  }
+  if (o["reqAttune"]) {
+    meta.push(
+      typeof o["reqAttune"] === "string"
+        ? `Attunement (${o["reqAttune"]})`
+        : "Requires Attunement",
+    );
+  }
+  if (typeof o["weaponCategory"] === "string") {
+    meta.push(`${o["weaponCategory"]} weapon`);
+  }
+  if (typeof o["dmg1"] === "string") {
+    const dt = typeof o["dmgType"] === "string" ? DMG_TYPES[o["dmgType"]] ?? o["dmgType"] : "";
+    const dmg2 = typeof o["dmg2"] === "string" ? ` (versatile ${o["dmg2"]})` : "";
+    meta.push(`Damage: ${o["dmg1"]} ${dt}${dmg2}`.trim());
+  }
+  if (typeof o["ac"] === "number") {
+    meta.push(`AC: ${o["ac"]}`);
+  }
+  if (typeof o["range"] === "string") {
+    meta.push(`Range: ${o["range"]} ft.`);
+  }
+  if (Array.isArray(o["property"]) && o["property"].length > 0) {
+    const props = (o["property"] as unknown[])
+      .map((p) => {
+        const code = typeof p === "string" ? p.split("|")[0]! : "";
+        return ITEM_PROPS[code] ?? code;
+      })
+      .filter(Boolean);
+    if (props.length > 0) meta.push(`Properties: ${props.join(", ")}`);
+  }
+  if (o["stealth"]) meta.push("Stealth Disadvantage");
+  if (typeof o["strength"] === "string") meta.push(`Min STR: ${o["strength"]}`);
+  const cost = formatCostCp(o["value"]);
+  if (cost) meta.push(`Cost: ${cost}`);
+  if (typeof o["weight"] === "number") meta.push(`Weight: ${o["weight"]} lb.`);
+
+  const metaLine = meta.length > 0 ? meta.join(" | ") : `Source: ${String(o["source"] ?? "")}`;
+  const desc = renderEntries(o["entries"] ?? o["entry"] ?? "");
+  const body = [metaLine, desc].filter(Boolean).join("\n\n");
+  const summary = metaLine.slice(0, 180);
+  return { summary, body };
 }
 
 export function renderGeneric(

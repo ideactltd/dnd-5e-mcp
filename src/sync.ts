@@ -6,6 +6,7 @@ import {
   parseCr,
   renderEntries,
   renderGeneric,
+  renderItem,
   renderMonster,
   renderSpell,
   schoolName,
@@ -227,6 +228,7 @@ async function loadSourceDataset(
       const nestedSubclasses: Array<Record<string, unknown>> = [];
 
       for (const c of data.class ?? []) {
+        if (c["_copy"] || !c["hd"]) continue;
         const source = String(c["source"] ?? "");
         if (source.startsWith("UA")) continue;
         const edition = detectEdition(c, source);
@@ -348,7 +350,10 @@ async function loadSourceDataset(
 
   // 4. Single-file categories (species, feats, backgrounds, items, conditions, actions)
   const [races, feats, backgrounds, items, baseItems, conds, actions] = await Promise.all([
-    fetchJson<{ race?: Array<Record<string, unknown>> }>(`${baseUrl}/races.json`),
+    fetchJson<{
+      race?: Array<Record<string, unknown>>;
+      subrace?: Array<Record<string, unknown>>;
+    }>(`${baseUrl}/races.json`),
     fetchJson<{ feat?: Array<Record<string, unknown>> }>(`${baseUrl}/feats.json`),
     fetchJson<{ background?: Array<Record<string, unknown>> }>(`${baseUrl}/backgrounds.json`),
     fetchJson<{ item?: Array<Record<string, unknown>> }>(`${baseUrl}/items.json`),
@@ -373,15 +378,16 @@ async function loadSourceDataset(
       const edition = detectEdition(o, source);
       const { name, nameEn, nameZh } = makeNamePair(o, lang, zhMap);
       const ex = extra?.(o) ?? {};
-      const { summary, body } = renderGeneric(o, ex.summary);
+      const rendered =
+        category === "item" ? renderItem(o) : renderGeneric(o, ex.summary);
       out.push({
         category,
         edition,
         lang,
         source,
-        name,
-        name_en: nameEn,
-        name_zh: nameZh,
+        name: ex.name ?? name,
+        name_en: ex.name_en ?? nameEn,
+        name_zh: ex.name_zh !== undefined ? ex.name_zh : nameZh,
         level: null,
         school: null,
         cr: null,
@@ -389,13 +395,25 @@ async function loadSourceDataset(
         monster_type: null,
         rarity: ex.rarity ?? null,
         classes: null,
-        summary,
-        body: body || summary,
+        summary: rendered.summary,
+        body: rendered.body || rendered.summary,
       });
     }
   };
 
   pushSimple(races?.race, "species");
+  pushSimple(
+    (races?.subrace ?? []).filter((sr) => typeof sr["name"] === "string" && sr["name"]),
+    "species",
+    (o) => {
+      const raceName = String(o["raceName"] ?? "");
+      const subName = stripTags(String(o["name"] ?? ""));
+      const full = raceName && !subName.toLowerCase().includes(raceName.toLowerCase())
+        ? `${subName} (${raceName})`
+        : subName;
+      return { name: full, name_en: full };
+    },
+  );
   pushSimple(feats?.feat, "feat");
   pushSimple(backgrounds?.background, "background");
   pushSimple([...(items?.item ?? []), ...(baseItems?.baseitem ?? [])], "item", (o) => ({
