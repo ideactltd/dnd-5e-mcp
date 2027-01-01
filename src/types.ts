@@ -49,4 +49,5 @@ export interface SearchFilters {
   monsterType?: string;
   rarity?: string;
   limit?: number;
+  offset?: number;
 }

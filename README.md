@@ -12,7 +12,7 @@ A lightweight, bilingual (**Traditional Chinese 繁體中文 + English**) Model 
 
 | Tool | Purpose |
 | --- | --- |
-| `search_dnd` | Bilingual (繁體中文 / English) search across spells, monsters, classes, subclasses, species, feats, backgrounds, items, conditions, and actions, filterable by `edition` (`2014` \| `2024` \| `both`), `lang`, `source`, `level`, `school`, `class_name` (supports English or Chinese class names like `Wizard` / `法師`), `cr_min`/`cr_max`, `monster_type`, `rarity`. Set `include_details: true` to return full formatted entries/stat blocks directly from criteria. |
+| `search_dnd` | Bilingual (繁體中文 / English) search across spells, monsters, classes, subclasses, species, feats, backgrounds, items, conditions, and actions, filterable by `edition` (`2014` \| `2024` \| `both`), `lang`, `source`, `level`, `school`, `class_name` (supports English or Chinese class names like `Wizard` / `法師`), `cr_min`/`cr_max`, `monster_type`, `rarity`. Supports `include_details: true` for full formatted entries/stat blocks and `limit`/`offset` pagination with total count and next-page hints. |
 | `get_entry` | Full formatted Markdown details / stat block for any entry by Traditional Chinese or English name. |
 | `compare_editions` | Side-by-side **2014 (繁中 + EN)** vs **2024 (`XPHB`/`XMM`/`XDMG`)** comparison for any spell, monster, feat, class, species, item, or rule. |
 | `list_sources` | Lists indexed sourcebooks, entry counts by category/edition/language, and last sync timestamp. |

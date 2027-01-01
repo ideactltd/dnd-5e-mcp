@@ -39,12 +39,13 @@ export function createMcpServer(db: DndDb): McpServer {
       include_details: z
         .boolean()
         .default(false)
-        .describe("If true, return full formatted details/stat blocks for every matching entry instead of 1-line summaries (capped at 15 results)"),
-      limit: z.number().int().min(1).max(50).default(15).describe("Max results to return"),
+        .describe("If true, return full formatted details/stat blocks for every matching entry instead of 1-line summaries (capped at 15 results per page)"),
+      limit: z.number().int().min(1).max(50).default(15).describe("Max results per page"),
+      offset: z.number().int().min(0).default(0).describe("Number of results to skip for pagination"),
     },
     async (args) => {
       const effectiveLimit = args.include_details ? Math.min(args.limit, 15) : args.limit;
-      const results = db.search({
+      const { items: results, total, hasMore } = db.search({
         query: args.query,
         category: args.category,
         edition: args.edition,
@@ -58,13 +59,29 @@ export function createMcpServer(db: DndDb): McpServer {
         monsterType: args.monster_type,
         rarity: args.rarity,
         limit: effectiveLimit,
+        offset: args.offset,
       });
 
       if (results.length === 0) {
         return {
-          content: [{ type: "text", text: "No matching D&D 5e entries found." }],
+          content: [
+            {
+              type: "text",
+              text:
+                args.offset > 0 && total > 0
+                  ? `No more results at offset=${args.offset} (total matching entries: ${total}).`
+                  : "No matching D&D 5e entries found.",
+            },
+          ],
         };
       }
+
+      const start = args.offset + 1;
+      const end = args.offset + results.length;
+      const nextHint = hasMore
+        ? ` — pass \`offset=${end}\` to fetch the next page`
+        : "";
+      const header = `Showing ${start}–${end} of ${total} result(s)${nextHint}:`;
 
       if (args.include_details) {
         const blocks = results.map((e) => `${formatEntryHeader(e)}\n\n${e.body}`);
@@ -72,7 +89,7 @@ export function createMcpServer(db: DndDb): McpServer {
           content: [
             {
               type: "text",
-              text: `Found ${results.length} result(s):\n\n${blocks.join("\n\n---\n\n")}`,
+              text: `${header}\n\n${blocks.join("\n\n---\n\n")}`,
             },
           ],
         };
@@ -87,7 +104,7 @@ export function createMcpServer(db: DndDb): McpServer {
         content: [
           {
             type: "text",
-            text: `Found ${results.length} result(s):\n\n${lines.join("\n")}`,
+            text: `${header}\n\n${lines.join("\n")}`,
           },
         ],
       };

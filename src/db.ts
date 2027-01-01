@@ -127,8 +127,9 @@ export class DndDb {
     }
   }
 
-  search(filters: SearchFilters): DndEntry[] {
+  search(filters: SearchFilters): { items: DndEntry[]; total: number; hasMore: boolean } {
     const limit = Math.min(Math.max(filters.limit ?? 20, 1), 50);
+    const offset = Math.max(filters.offset ?? 0, 0);
     const where: string[] = [];
     const params: (string | number)[] = [];
 
@@ -210,17 +211,25 @@ export class DndDb {
     const baseWhere = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
 
     if (!q) {
+      const countRow = this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM entries e ${baseWhere}`)
+        .get(...params) as { cnt: number };
+      const total = Number(countRow?.cnt ?? 0);
       const sql = `
         SELECT e.* FROM entries e
         ${baseWhere}
         ORDER BY e.edition DESC, e.lang DESC, e.name ASC
-        LIMIT ?
+        LIMIT ? OFFSET ?
       `;
-      return this.db.prepare(sql).all(...params, limit) as unknown as DndEntry[];
+      const items = this.db
+        .prepare(sql)
+        .all(...params, limit, offset) as unknown as DndEntry[];
+      return { items, total, hasMore: offset + items.length < total };
     }
 
     const qLower = q.toLowerCase();
     const like = `%${qLower}%`;
+    const needed = offset + limit + 1;
 
     // Pass 1: exact or substring match on name / name_en / name_zh (fast & CJK-safe)
     const nameWhere = where.length > 0 ? `${where.join(" AND ")} AND ` : "";
@@ -234,10 +243,10 @@ export class DndDb {
       FROM entries e
       WHERE ${nameWhere}(lower(e.name) LIKE ? OR lower(e.name_en) LIKE ? OR e.name_zh LIKE ?)
       ORDER BY rank_score ASC, e.edition DESC, e.lang DESC, length(e.name) ASC
-      LIMIT ?
+      LIMIT 500
     `;
     const prefix = `${qLower}%`;
-    const nameHits = this.db
+    const combined = this.db
       .prepare(nameSql)
       .all(
         ...params,
@@ -250,60 +259,60 @@ export class DndDb {
         like,
         like,
         `%${q}%`,
-        limit,
       ) as unknown as DndEntry[];
 
-    if (nameHits.length >= limit) return nameHits;
-
     // Pass 2: FTS5 body/summary search (plus CJK LIKE on body if needed)
-    const seen = new Set(nameHits.map((r) => r.id));
-    const remaining = limit - nameHits.length;
-    const ftsQuery = q
-      .replace(/["'()*^:]/g, " ")
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((tok) => `"${tok}"`)
-      .join(" ");
+    const seen = new Set(combined.map((r) => r.id));
+    if (combined.length < Math.max(needed, 100)) {
+      const ftsQuery = q
+        .replace(/["'()*^:]/g, " ")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((tok) => `"${tok}"`)
+        .join(" ");
 
-    let bodyHits: DndEntry[] = [];
-    if (ftsQuery) {
-      try {
-        const ftsSql = `
-          SELECT e.* FROM entries_fts f
-          JOIN entries e ON e.id = f.rowid
-          WHERE entries_fts MATCH ?${where.length > 0 ? ` AND ${where.join(" AND ")}` : ""}
-          ORDER BY bm25(entries_fts)
-          LIMIT ?
+      let bodyHits: DndEntry[] = [];
+      if (ftsQuery) {
+        try {
+          const ftsSql = `
+            SELECT e.* FROM entries_fts f
+            JOIN entries e ON e.id = f.rowid
+            WHERE entries_fts MATCH ?${where.length > 0 ? ` AND ${where.join(" AND ")}` : ""}
+            ORDER BY bm25(entries_fts)
+            LIMIT 200
+          `;
+          bodyHits = this.db
+            .prepare(ftsSql)
+            .all(ftsQuery, ...params) as unknown as DndEntry[];
+        } catch {
+          // Fallback to LIKE on body below
+        }
+      }
+
+      if (bodyHits.length === 0) {
+        const bodySql = `
+          SELECT e.* FROM entries e
+          WHERE ${nameWhere}(lower(e.summary) LIKE ? OR lower(e.body) LIKE ?)
+          ORDER BY e.edition DESC, e.lang DESC
+          LIMIT 200
         `;
         bodyHits = this.db
-          .prepare(ftsSql)
-          .all(ftsQuery, ...params, remaining + seen.size) as unknown as DndEntry[];
-      } catch {
-        // Fallback to LIKE on body below
+          .prepare(bodySql)
+          .all(...params, like, like) as unknown as DndEntry[];
+      }
+
+      for (const h of bodyHits) {
+        if (!seen.has(h.id)) {
+          combined.push(h);
+          seen.add(h.id);
+        }
       }
     }
 
-    if (bodyHits.length === 0) {
-      const bodySql = `
-        SELECT e.* FROM entries e
-        WHERE ${nameWhere}(lower(e.summary) LIKE ? OR lower(e.body) LIKE ?)
-        ORDER BY e.edition DESC, e.lang DESC
-        LIMIT ?
-      `;
-      bodyHits = this.db
-        .prepare(bodySql)
-        .all(...params, like, like, remaining + seen.size) as unknown as DndEntry[];
-    }
-
-    for (const h of bodyHits) {
-      if (!seen.has(h.id)) {
-        nameHits.push(h);
-        seen.add(h.id);
-        if (nameHits.length >= limit) break;
-      }
-    }
-    return nameHits;
+    const total = combined.length;
+    const items = combined.slice(offset, offset + limit);
+    return { items, total, hasMore: offset + items.length < total };
   }
 
   getEntry(opts: {
@@ -350,7 +359,7 @@ export class DndDb {
       lang: opts.lang,
       source: opts.source,
       limit: 4,
-    });
+    }).items;
   }
 
   compareEditions(name: string, category?: Category): {
